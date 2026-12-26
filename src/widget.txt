@@ -1,0 +1,409 @@
+/* Electroholic AI Assistant — embeddable chat widget.
+   No iframe, no external assets, no build step: safe inside Instagram's in-app browser. */
+(function () {
+  "use strict";
+  if (window.__EHC_BOT_LOADED__) return;
+  window.__EHC_BOT_LOADED__ = true;
+
+  var SCRIPT = document.currentScript || (function () {
+    var s = document.getElementsByTagName("script");
+    return s[s.length - 1];
+  })();
+  var API = (SCRIPT && SCRIPT.src ? SCRIPT.src.replace(/\/widget\.js.*$/, "") : "").replace(/\/$/, "");
+  if (!API) API = "https://electroholic-bot.electroholic-kw.workers.dev";
+  var BRAND = (SCRIPT && SCRIPT.getAttribute("data-brand")) || "الكتراهولك";
+  var GREETING = (SCRIPT && SCRIPT.getAttribute("data-greeting")) || "هلا والله! حياك الله في " + BRAND + ". أقدر أساعدك في المنتجات، التجهيزات، الطلبات، الموقع والدفع. شتبي تعرف؟";
+  var CHIPS = ["شنو عندكم تجهيزات؟", "وين موقعكم؟", "أبي عرض سعر", "طرق الدفع"];
+
+  var state = {
+    open: false,
+    busy: false,
+    voiceOut: readPref("ehc_voice_out", false),
+    history: [],
+    lastWasVoice: false,
+  };
+
+  function readPref(k, d) { try { var v = localStorage.getItem(k); return v === null ? d : v === "1"; } catch (e) { return d; } }
+  function writePref(k, v) { try { localStorage.setItem(k, v ? "1" : "0"); } catch (e) {} }
+
+  var CSS = [
+    ".ehc-root{--ehc-bg:#111111;--ehc-panel:#171717;--ehc-line:#2a2a2a;--ehc-fg:#f4efe6;--ehc-mut:#a89f90;--ehc-acc:#c8a45c;--ehc-bub:#171717;font-family:-apple-system,'SF Arabic','Segoe UI',Tahoma,sans-serif;direction:rtl}",
+    ".ehc-bubble{position:fixed;bottom:18px;right:16px;z-index:2147483000;display:flex;align-items:center;gap:8px;padding:12px 16px 12px 14px;border-radius:999px;border:1px solid #333;background:var(--ehc-bub);color:var(--ehc-fg);box-shadow:0 10px 30px rgba(0,0,0,.45);cursor:pointer;font-size:14px;font-weight:600;letter-spacing:.2px;-webkit-tap-highlight-color:transparent}",
+    ".ehc-bubble:active{transform:scale(.97)}",
+    ".ehc-bubble svg{width:20px;height:20px;flex:0 0 auto;fill:var(--ehc-acc)}",
+    ".ehc-dot{width:8px;height:8px;border-radius:50%;background:#4ade80;margin-right:2px}",
+    ".ehc-panel{position:fixed;bottom:18px;right:16px;z-index:2147483001;width:min(380px,calc(100vw - 24px));height:min(560px,calc(100vh - 40px));height:min(560px,calc(100dvh - 40px));display:none;flex-direction:column;background:var(--ehc-panel);color:var(--ehc-fg);border:1px solid var(--ehc-line);border-radius:18px;overflow:hidden;box-shadow:0 24px 60px rgba(0,0,0,.6)}",
+    ".ehc-panel.ehc-open{display:flex}",
+    ".ehc-full{width:100vw;height:100vh;height:100dvh;bottom:0;right:0;border-radius:0;border:0}",
+    ".ehc-head{display:flex;align-items:center;gap:10px;padding:12px 14px;background:#121212;border-bottom:1px solid var(--ehc-line)}",
+    ".ehc-title{font-size:15px;font-weight:700;line-height:1.2}",
+    ".ehc-sub{font-size:11px;color:var(--ehc-mut);margin-top:2px}",
+    ".ehc-head .ehc-sp{flex:1}",
+    ".ehc-icon{width:34px;height:34px;border-radius:10px;border:1px solid var(--ehc-line);background:#1c1c1c;color:var(--ehc-fg);display:flex;align-items:center;justify-content:center;cursor:pointer;-webkit-tap-highlight-color:transparent}",
+    ".ehc-icon svg{width:17px;height:17px;fill:currentColor}",
+    ".ehc-icon.ehc-on{color:var(--ehc-acc);border-color:var(--ehc-acc)}",
+    ".ehc-body{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:14px 12px 8px;display:flex;flex-direction:column;gap:10px;background:linear-gradient(180deg,#141414,#101010)}",
+    ".ehc-msg{max-width:86%;padding:10px 12px;border-radius:14px;font-size:14px;line-height:1.75;white-space:pre-wrap;word-break:break-word}",
+    ".ehc-bot{align-self:flex-start;background:#1f1f1f;border:1px solid #2b2b2b;border-bottom-right-radius:6px}",
+    ".ehc-user{align-self:flex-end;background:var(--ehc-acc);color:#141414;border-bottom-left-radius:6px;font-weight:600}",
+    ".ehc-typing{display:inline-flex;gap:4px;align-items:center}",
+    ".ehc-typing i{width:6px;height:6px;border-radius:50%;background:#8a8175;display:block;animation:ehc-b 1s infinite}",
+    ".ehc-typing i:nth-child(2){animation-delay:.15s}.ehc-typing i:nth-child(3){animation-delay:.3s}",
+    "@keyframes ehc-b{0%,80%,100%{opacity:.3;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}}",
+    ".ehc-chips{display:flex;gap:6px;flex-wrap:wrap;padding:0 12px 8px}",
+    ".ehc-chip{border:1px solid #333;background:#191919;color:#d9d2c6;border-radius:999px;padding:7px 11px;font-size:12px;cursor:pointer;-webkit-tap-highlight-color:transparent}",
+    ".ehc-chip:active{background:#222}",
+    ".ehc-foot{display:flex;align-items:center;gap:8px;padding:10px;border-top:1px solid var(--ehc-line);background:#121212;padding-bottom:max(10px,env(safe-area-inset-bottom))}",
+    ".ehc-input{flex:1;min-height:40px;max-height:110px;resize:none;background:#1b1b1b;color:var(--ehc-fg);border:1px solid var(--ehc-line);border-radius:12px;padding:10px 12px;font-size:14px;font-family:inherit;line-height:1.5;outline:none}",
+    ".ehc-input::placeholder{color:#7c7468}",
+    ".ehc-send,.ehc-mic{width:42px;height:42px;flex:0 0 auto;border-radius:12px;border:0;display:flex;align-items:center;justify-content:center;cursor:pointer;-webkit-tap-highlight-color:transparent}",
+    ".ehc-send{background:var(--ehc-acc);color:#141414}",
+    ".ehc-send[disabled]{opacity:.45}",
+    ".ehc-mic{background:#1f1f1f;color:#e9e2d6;border:1px solid #333}",
+    ".ehc-mic.ehc-rec{background:#7f1d1d;border-color:#b91c1c;color:#fff;animation:ehc-p 1.1s infinite}",
+    "@keyframes ehc-p{0%,100%{box-shadow:0 0 0 0 rgba(185,28,28,.5)}50%{box-shadow:0 0 0 8px rgba(185,28,28,0)}}",
+    ".ehc-send svg,.ehc-mic svg{width:19px;height:19px;fill:currentColor}",
+    ".ehc-note{font-size:10.5px;color:#6f675c;text-align:center;padding:0 10px 8px}",
+    "@media(max-width:520px){.ehc-panel:not(.ehc-full){width:calc(100vw - 16px);right:8px;bottom:8px;height:min(76vh,620px)}}"
+  ].join("");
+
+  function el(tag, cls, html) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (html != null) n.innerHTML = html;
+    return n;
+  }
+
+  var ICON = {
+    chat: '<svg viewBox="0 0 24 24"><path d="M4 3h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H9l-5 4V5a2 2 0 0 1 2-2zm3 6h10v2H7V9zm0 4h7v2H7v-2z"/></svg>',
+    close: '<svg viewBox="0 0 24 24"><path d="M18.3 5.7 12 12l6.3 6.3-1.4 1.4L10.6 13.4 4.3 19.7 2.9 18.3 9.2 12 2.9 5.7l1.4-1.4L10.6 10.6l6.3-6.3z"/></svg>',
+    send: '<svg viewBox="0 0 24 24"><path d="M3 20.5 22 12 3 3.5v6.6L15 12 3 13.9z"/></svg>',
+    mic: '<svg viewBox="0 0 24 24"><path d="M12 15a3.5 3.5 0 0 0 3.5-3.5V5a3.5 3.5 0 1 0-7 0v6.5A3.5 3.5 0 0 0 12 15zm6-3.5a6 6 0 0 1-5 5.9V21h-2v-3.6a6 6 0 0 1-5-5.9h2a4 4 0 0 0 8 0z"/></svg>',
+    speaker: '<svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM16 8.5a5 5 0 0 1 0 7l-1.4-1.4a3 3 0 0 0 0-4.2zM18.5 6a8.5 8.5 0 0 1 0 12l-1.4-1.4a6.5 6.5 0 0 0 0-9.2z"/></svg>',
+    expand: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5v2H6v3zm10-5h5v5h-2V6h-3zM4 15h2v3h3v2H4zm14 0h2v5h-5v-2h3z"/></svg>'
+  };
+
+  var root, bubble, panel, body, input, sendBtn, micBtn, speakerBtn, expandBtn, chipsWrap, typingNode;
+
+  function build() {
+    var style = el("style");
+    style.textContent = CSS;
+    document.head.appendChild(style);
+
+    root = el("div", "ehc-root");
+
+    bubble = el("button", "ehc-bubble", ICON.chat + '<span class="ehc-dot"></span><span>AI Assistant</span>');
+    bubble.setAttribute("aria-label", "AI Assistant");
+    bubble.addEventListener("click", function () { toggle(true); });
+
+    panel = el("div", "ehc-panel");
+    var head = el("div", "ehc-head");
+    head.appendChild(el("div", "ehc-title", BRAND + ' <span style="color:var(--ehc-acc);font-weight:600;font-size:12px">AI Assistant</span>'));
+    var sub = el("div", "ehc-sub", "مساعد المتجر · يرد فورًا");
+    var titleWrap = el("div", "");
+    titleWrap.appendChild(head.firstChild);
+    titleWrap.appendChild(sub);
+    head.appendChild(titleWrap);
+    head.appendChild(el("div", "ehc-sp"));
+
+    speakerBtn = el("button", "ehc-icon" + (state.voiceOut ? " ehc-on" : ""), ICON.speaker);
+    speakerBtn.setAttribute("aria-label", "الصوت");
+    speakerBtn.addEventListener("click", function () {
+      state.voiceOut = !state.voiceOut;
+      writePref("ehc_voice_out", state.voiceOut);
+      speakerBtn.className = "ehc-icon" + (state.voiceOut ? " ehc-on" : "");
+      if (!state.voiceOut && window.speechSynthesis) { try { window.speechSynthesis.cancel(); } catch (e) {} }
+    });
+    expandBtn = el("button", "ehc-icon", ICON.expand);
+    expandBtn.setAttribute("aria-label", "تكبير");
+    expandBtn.addEventListener("click", function () {
+      panel.className = "ehc-panel ehc-open" + (panel.className.indexOf("ehc-full") >= 0 ? "" : " ehc-full");
+      expandBtn.innerHTML = panel.className.indexOf("ehc-full") >= 0 ? ICON.close : ICON.expand;
+    });
+    var closeBtn = el("button", "ehc-icon", ICON.close);
+    closeBtn.setAttribute("aria-label", "إغلاق");
+    closeBtn.addEventListener("click", function () { toggle(false); });
+
+    head.appendChild(speakerBtn);
+    head.appendChild(expandBtn);
+    head.appendChild(closeBtn);
+
+    body = el("div", "ehc-body");
+    chipsWrap = el("div", "ehc-chips");
+    CHIPS.forEach(function (c) {
+      var chip = el("button", "ehc-chip", c);
+      chip.addEventListener("click", function () { send(c, false); });
+      chipsWrap.appendChild(chip);
+    });
+
+    var foot = el("div", "ehc-foot");
+    input = el("textarea", "ehc-input");
+    input.setAttribute("rows", "1");
+    input.setAttribute("placeholder", "اكتب سؤالك…");
+    input.addEventListener("input", function () {
+      input.style.height = "auto";
+      input.style.height = Math.min(input.scrollHeight, 110) + "px";
+    });
+    input.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); }
+    });
+    micBtn = el("button", "ehc-mic", ICON.mic);
+    micBtn.setAttribute("aria-label", "تكلم");
+    micBtn.addEventListener("click", toggleRec);
+    sendBtn = el("button", "ehc-send", ICON.send);
+    sendBtn.setAttribute("aria-label", "إرسال");
+    sendBtn.addEventListener("click", submit);
+
+    foot.appendChild(input);
+    foot.appendChild(micBtn);
+    foot.appendChild(sendBtn);
+
+    panel.appendChild(head);
+    panel.appendChild(body);
+    panel.appendChild(chipsWrap);
+    panel.appendChild(foot);
+    panel.appendChild(el("div", "ehc-note", "المساعد يجاوب على أسئلة المتجر فقط · " + BRAND));
+
+    root.appendChild(panel);
+    root.appendChild(bubble);
+    document.body.appendChild(root);
+
+    addMsg("bot", GREETING);
+    state.history.push({ role: "assistant", content: GREETING });
+  }
+
+  function toggle(open) {
+    state.open = open;
+    panel.className = "ehc-panel" + (open ? " ehc-open" : "");
+    bubble.style.display = open ? "none" : "flex";
+    if (open) {
+      setTimeout(function () {
+        body.scrollTop = body.scrollHeight;
+        try { input.focus({ preventScroll: true }); } catch (e) {}
+      }, 60);
+    }
+  }
+
+  function addMsg(who, text) {
+    var n = el("div", "ehc-msg " + (who === "user" ? "ehc-user" : "ehc-bot"));
+    n.textContent = text;
+    body.appendChild(n);
+    body.scrollTop = body.scrollHeight;
+    return n;
+  }
+
+  function showTyping() {
+    typingNode = el("div", "ehc-msg ehc-bot", '<span class="ehc-typing"><i></i><i></i><i></i></span>');
+    body.appendChild(typingNode);
+    body.scrollTop = body.scrollHeight;
+  }
+  function hideTyping() {
+    if (typingNode && typingNode.parentNode) typingNode.parentNode.removeChild(typingNode);
+    typingNode = null;
+  }
+
+  function submit() {
+    var v = (input.value || "").trim();
+    if (!v) return;
+    input.value = "";
+    input.style.height = "auto";
+    send(v, state.lastWasVoice);
+    state.lastWasVoice = false;
+  }
+
+  function send(text, speakReply) {
+    if (state.busy) return;
+    state.busy = true;
+    sendBtn.disabled = true;
+    chipsWrap.style.display = "none";
+    addMsg("user", text);
+    state.history.push({ role: "user", content: text });
+    showTyping();
+
+    var url = API + "/api/chat";
+    var payload = { messages: state.history.slice(-8) };
+
+    var reply = "";
+    var botNode = null;
+
+    function finish() {
+      hideTyping();
+      state.busy = false;
+      sendBtn.disabled = false;
+      if (reply) {
+        state.history.push({ role: "assistant", content: reply });
+        if (state.history.length > 14) state.history = state.history.slice(-14);
+        if (speakReply || state.voiceOut) speak(reply);
+      }
+    }
+
+    function appendDelta(t) {
+      if (!botNode) { hideTyping(); botNode = addMsg("bot", ""); }
+      reply += t;
+      botNode.textContent = reply;
+      body.scrollTop = body.scrollHeight;
+    }
+
+    if (window.fetch && window.ReadableStream && window.TextDecoder) {
+      fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload)
+      }).then(function (resp) {
+        if (!resp.ok) {
+          return resp.json().catch(function () { return {}; }).then(function (j) {
+            appendDelta((j && j.message) || "تعذر الرد الحين. اتصل على 94198912.");
+            finish();
+          });
+        }
+        if (!resp.body || !resp.body.getReader) {
+          return resp.json().then(function (j) { appendDelta(j.reply || ""); finish(); });
+        }
+        var reader = resp.body.getReader();
+        var dec = new TextDecoder();
+        var buf = "";
+        function pump() {
+          return reader.read().then(function (r) {
+            if (r.done) { finish(); return; }
+            buf += dec.decode(r.value, { stream: true });
+            var idx;
+            while ((idx = buf.indexOf("\n\n")) >= 0) {
+              var raw = buf.slice(0, idx).trim();
+              buf = buf.slice(idx + 2);
+              if (raw.indexOf("data:") === 0) {
+                var data = raw.slice(5).trim();
+                if (data && data !== "[DONE]") {
+                  try {
+                    var j = JSON.parse(data);
+                    if (j.t) appendDelta(j.t);
+                    else if (j.error) appendDelta(j.message || "تعذر الرد الحين.");
+                  } catch (e) {}
+                }
+              }
+            }
+            return pump();
+          });
+        }
+        return pump();
+      }).catch(function () {
+        appendDelta("ما قدرت أوصل للسيرفر. اتصل على 94198912.");
+        finish();
+      });
+    } else {
+      fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ messages: payload.messages, stream: false })
+      }).then(function (r) { return r.json(); }).then(function (j) {
+        appendDelta(j.reply || "تعذر الرد الحين.");
+        finish();
+      }).catch(function () { appendDelta("ما قدرت أوصل للسيرفر."); finish(); });
+    }
+  }
+
+  // ---------- voice out ----------
+  var audioEl = null;
+  function speak(text) {
+    var clean = String(text || "").replace(/[*_#`]/g, "").slice(0, 400).trim();
+    if (!clean) return;
+    fetch(API + "/api/tts", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: clean })
+    }).then(function (r) {
+      if (r.status === 204 || !r.ok) throw new Error("no tts");
+      return r.blob();
+    }).then(function (blob) {
+      if (audioEl) { try { audioEl.pause(); } catch (e) {} }
+      audioEl = new Audio(URL.createObjectURL(blob));
+      audioEl.play().catch(function () { browserSpeak(clean); });
+    }).catch(function () { browserSpeak(clean); });
+  }
+
+  function browserSpeak(text) {
+    if (!window.speechSynthesis) return;
+    try {
+      var u = new SpeechSynthesisUtterance(text);
+      u.lang = "ar-SA";
+      var voices = window.speechSynthesis.getVoices() || [];
+      for (var i = 0; i < voices.length; i++) {
+        if ((voices[i].lang || "").indexOf("ar") === 0) { u.voice = voices[i]; break; }
+      }
+      u.rate = 1.02;
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(u);
+    } catch (e) {}
+  }
+
+  // ---------- voice in ----------
+  var rec = { media: null, chunks: [], stream: null, active: false };
+  function toggleRec() {
+    if (rec.active) { stopRec(); return; }
+    startRec();
+  }
+
+  function startRec() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      addMsg("bot", "المتصفح هذا ما يدعم التسجيل. اكتب سؤالك وأنا أجاوب.");
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      rec.stream = stream;
+      rec.chunks = [];
+      var mime = "";
+      if (window.MediaRecorder) {
+        if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) mime = "audio/webm;codecs=opus";
+        else if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported("audio/mp4")) mime = "audio/mp4";
+      }
+      rec.media = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      rec.media.ondataavailable = function (e) { if (e.data && e.data.size) rec.chunks.push(e.data); };
+      rec.media.onstop = function () {
+        var type = (rec.media && rec.media.mimeType) || "audio/webm";
+        var blob = new Blob(rec.chunks, { type: type });
+        if (rec.stream) { rec.stream.getTracks().forEach(function (t) { t.stop(); }); }
+        if (blob.size < 1500) { addMsg("bot", "ما سمعت شي، جرّب مرة ثانية."); return; }
+        transcribe(blob, type);
+      };
+      rec.media.start();
+      rec.active = true;
+      micBtn.className = "ehc-mic ehc-rec";
+      setTimeout(function () { if (rec.active) stopRec(); }, 30000);
+    }).catch(function () {
+      addMsg("bot", "ما قدرت أفتح المايك. تأكد من الإذن أو اكتب سؤالك.");
+    });
+  }
+
+  function stopRec() {
+    rec.active = false;
+    micBtn.className = "ehc-mic";
+    try { if (rec.media && rec.media.state !== "inactive") rec.media.stop(); } catch (e) {}
+  }
+
+  function transcribe(blob, type) {
+    showTyping();
+    var fd = new FormData();
+    var ext = type.indexOf("mp4") >= 0 ? "mp4" : "webm";
+    fd.append("audio", blob, "voice." + ext);
+    fetch(API + "/api/stt", { method: "POST", body: fd }).then(function (r) { return r.json(); }).then(function (j) {
+      hideTyping();
+      if (j && j.text) {
+        state.lastWasVoice = true;
+        addMsg("user", j.text);
+        state.history.push({ role: "user", content: j.text });
+        send(j.text, true);
+      } else {
+        addMsg("bot", "ما فهمت التسجيل. جرّب تكتب سؤالك أو تعيد التسجيل.");
+      }
+    }).catch(function () {
+      hideTyping();
+      addMsg("bot", "صار خطأ في التسجيل، جرّب مرة ثانية.");
+    });
+  }
+
+  function boot() {
+    if (!document.body) { setTimeout(boot, 50); return; }
+    build();
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
+})();
