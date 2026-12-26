@@ -1,0 +1,11 @@
+{%- comment -%}
+  Electroholic AI Assistant
+  Add as a Custom Liquid block in the theme (or paste the script tag in layout/theme.liquid
+  just before </body>). Nothing else is needed: the widget draws its own bubble bottom-right,
+  labelled "AI Assistant", and works inside Instagram's in-app browser.
+{%- endcomment -%}
+<script
+  src="https://electroholic-bot.electroholic-kw.workers.dev/widget.js"
+  data-brand="{{ shop.name | default: 'الكتراهولك' }}"
+  data-greeting="هلا والله! حياك الله في الكتراهولك. أقدر أساعدك في التجهيزات، الطلبات، الموقع والدفع. شتبي تعرف؟"
+  defer></script>
