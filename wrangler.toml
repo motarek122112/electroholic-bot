@@ -1,0 +1,27 @@
+name = "electroholic-bot"
+main = "src/worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[observability]
+enabled = true
+
+[[rules]]
+type = "Text"
+globs = ["**/*.txt"]
+fallthrough = true
+
+[ai]
+binding = "AI"
+
+[[kv_namespaces]]
+binding = "BOT_KV"
+id = "5ccb4191c88044d998739c8563414972"
+
+[vars]
+BRAND_AR = "الكتراهولك"
+BRAND_EN = "Electroholic"
+STORE_DOMAIN = ""
+PHONE = "94198912"
+CHAT_PER_HOUR = "40"
+CHAT_PER_DAY_GLOBAL = "400"
